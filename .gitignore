@@ -1,0 +1,6 @@
+venv/
+dataset/
+raw_download/
+_unzipped/
+__pycache__/
+*.mp4
