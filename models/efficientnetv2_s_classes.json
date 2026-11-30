@@ -1,0 +1,11 @@
+{
+    "classes": [
+        "corroded",
+        "healthy"
+    ],
+    "class_to_idx": {
+        "corroded": 0,
+        "healthy": 1
+    },
+    "architecture": "efficientnet_v2_s"
+}

@@ -1,0 +1,3 @@
+Model,Accuracy,Precision,Recall,Macro F1,Inference ms/image
+ResNet18,100.0,100.0,100.0,100.0,16.19132368336738
+EfficientNetV2-S,100.0,100.0,100.0,100.0,38.64647236830359
