@@ -1,5 +1,6 @@
 
 import json
+
 import cv2
 import numpy as np
 import torch
@@ -25,13 +26,12 @@ class FaultDetector:
         with open(classes_path, 'r') as f:
             class_data = json.load(f)
 
-        # Support both old and new JSON formats
         if isinstance(class_data, dict):
             self.classes = class_data['classes']
         else:
             self.classes = class_data
 
-        # Load ResNet18
+        # Load ResNet18 architecture
         self.model = models.resnet18(weights=None)
 
         self.model.fc = nn.Linear(
@@ -55,7 +55,7 @@ class FaultDetector:
         self.model = self.model.to(self.device)
         self.model.eval()
 
-        # Same normalization used for ImageNet-pretrained ResNet18
+        # Image preprocessing used during model training
         self.tf = transforms.Compose([
             transforms.Resize((224, 224)),
             transforms.ToTensor(),
@@ -71,6 +71,9 @@ class FaultDetector:
 
     def prepare_image(self, frame_bgr):
 
+        if frame_bgr is None or frame_bgr.size == 0:
+            raise ValueError("Input image is empty.")
+
         img = Image.fromarray(
             cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         )
@@ -78,6 +81,7 @@ class FaultDetector:
         return self.tf(img).unsqueeze(0).to(self.device)
 
     def classify(self, frame_bgr):
+        """Classify an image as healthy or corroded."""
 
         x = self.prepare_image(frame_bgr)
 
@@ -88,13 +92,13 @@ class FaultDetector:
         index = int(probabilities.argmax())
 
         return (
-            self.classes[index],
+            str(self.classes[index]).lower(),
             float(probabilities[index])
         )
 
     def generate_gradcam(self, frame_bgr):
+        """Generate Grad-CAM visualization for the predicted class."""
 
-        # Capture activations and their gradients
         activations = {}
         gradients = {}
 
@@ -102,6 +106,7 @@ class FaultDetector:
 
         def forward_hook(module, inputs, output):
             activations['value'] = output
+
             output.register_hook(
                 lambda grad: gradients.update({'value': grad})
             )
@@ -117,24 +122,26 @@ class FaultDetector:
             probabilities = torch.softmax(output, dim=1)[0]
 
             predicted_index = int(probabilities.argmax())
-            predicted_label = self.classes[predicted_index]
+            predicted_label = str(
+                self.classes[predicted_index]
+            ).lower()
 
-            # Backpropagate the predicted class score
             score = output[0, predicted_index]
             score.backward()
 
             feature_maps = activations['value']
             grads = gradients['value']
 
-            # Calculate Grad-CAM weights
-            weights = grads.mean(dim=(2, 3), keepdim=True)
+            weights = grads.mean(
+                dim=(2, 3),
+                keepdim=True
+            )
 
             cam = (weights * feature_maps).sum(dim=1)
             cam = torch.relu(cam)
 
             cam = cam[0].detach().cpu().numpy()
 
-            # Normalize heatmap
             cam -= cam.min()
 
             if cam.max() > 0:
@@ -171,15 +178,22 @@ class FaultDetector:
 
         finally:
             handle.remove()
+            self.model.zero_grad()
 
-    def analyze(self, frame_bgr, tmin=20, tmax=120):
+    def analyze(self, frame_bgr):
+        """
+        Analyse an image.
+
+        The hotspot score is grayscale image intensity from 0 to 255.
+        It is NOT an actual temperature measurement.
+        """
 
         label, conf = self.classify(frame_bgr)
 
         spot = find_hotspot(frame_bgr)
 
-        zone = 'unknown'
-        temp = float(tmin)
+        zone = 'Not identified'
+        relative_intensity = None
 
         if spot:
             zone = zone_name(
@@ -187,7 +201,7 @@ class FaultDetector:
                 spot['hot']
             )
 
-            temp = tmin + spot['peak'] / 255 * (tmax - tmin)
+            relative_intensity = spot['peak']
 
         return {
             'label': label,
@@ -195,11 +209,19 @@ class FaultDetector:
             'fault': label != 'healthy',
             'spot': spot,
             'zone': zone,
-            'temp': temp
+            'relative_intensity': relative_intensity
         }
 
 
 def find_hotspot(frame_bgr):
+    """
+    Identify the brightest region in a thermal-looking image.
+
+    This is image-based detection, not calibrated thermography.
+    """
+
+    if frame_bgr is None or frame_bgr.size == 0:
+        return None
 
     gray = cv2.cvtColor(
         frame_bgr,
@@ -232,7 +254,13 @@ def find_hotspot(frame_bgr):
         max(cnts, key=cv2.contourArea)
     )
 
+    if mw <= 0 or mh <= 0:
+        return None
+
     roi = gray[my:my + mh, mx:mx + mw]
+
+    if roi.size == 0:
+        return None
 
     peak = int(roi.max())
 
@@ -261,12 +289,19 @@ def find_hotspot(frame_bgr):
 
 
 def zone_name(motor, hot):
+    """
+    Return an approximate image region.
+    Never interpret this as a physical motor component.
+    """
 
     mx, my, mw, mh = motor
 
-    frac = (
-        hot[0] + hot[2] / 2 - mx
-    ) / mw
+    if mw <= 0:
+        return 'Unknown image region'
+
+    hot_center_x = hot[0] + hot[2] / 2
+
+    frac = (hot_center_x - mx) / mw
 
     if frac < 0.25:
         return 'Left image region'
@@ -278,6 +313,7 @@ def zone_name(motor, hot):
 
 
 def draw(frame_bgr, result):
+    """Draw classification and approximate hotspot region."""
 
     out = frame_bgr.copy()
 
