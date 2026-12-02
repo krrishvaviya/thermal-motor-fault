@@ -93,11 +93,22 @@ class FaultDetector:
 
         return (
             str(self.classes[index]).lower(),
-            float(probabilities[index])
+            float(probabilities[index].detach().cpu().item())
         )
 
     def generate_gradcam(self, frame_bgr):
-        """Generate Grad-CAM visualization for the predicted class."""
+        """
+        Generate Grad-CAM for the predicted class.
+
+        Also calculate visual-attention measurements.
+
+        These measurements describe model attention.
+        They do not establish physical fault location,
+        fault severity or actual temperature.
+        """
+
+        if frame_bgr is None or frame_bgr.size == 0:
+            raise ValueError("Input image is empty.")
 
         activations = {}
         gradients = {}
@@ -105,43 +116,60 @@ class FaultDetector:
         target_layer = self.model.layer4[-1]
 
         def forward_hook(module, inputs, output):
+
             activations['value'] = output
 
             output.register_hook(
-                lambda grad: gradients.update({'value': grad})
+                lambda grad: gradients.update({
+                    'value': grad
+                })
             )
 
-        handle = target_layer.register_forward_hook(forward_hook)
+        handle = target_layer.register_forward_hook(
+            forward_hook
+        )
 
         try:
+
             x = self.prepare_image(frame_bgr)
 
             self.model.zero_grad()
 
             output = self.model(x)
-            probabilities = torch.softmax(output, dim=1)[0]
 
-            predicted_index = int(probabilities.argmax())
+            probabilities = torch.softmax(
+                output,
+                dim=1
+            )[0]
+
+            predicted_index = int(
+                probabilities.argmax()
+            )
+
             predicted_label = str(
                 self.classes[predicted_index]
             ).lower()
 
             score = output[0, predicted_index]
+
             score.backward()
 
             feature_maps = activations['value']
             grads = gradients['value']
 
+            # Calculate Grad-CAM channel weights
             weights = grads.mean(
                 dim=(2, 3),
                 keepdim=True
             )
 
             cam = (weights * feature_maps).sum(dim=1)
+
             cam = torch.relu(cam)
 
             cam = cam[0].detach().cpu().numpy()
 
+            # Normalize CAM
             cam -= cam.min()
 
             if cam.max() > 0:
@@ -154,12 +182,78 @@ class FaultDetector:
                 (width, height)
             )
 
-            heatmap_uint8 = np.uint8(255 * heatmap)
+            # --------------------------------------------------
+            # VISUAL ATTENTION ANALYSIS
+            # --------------------------------------------------
+
+            # Project-defined visualization threshold
+            attention_threshold = 0.60
+
+            attention_mask = (
+                heatmap >= attention_threshold
+            )
+
+            highlighted_area_percentage = float(
+                attention_mask.mean() * 100
+            )
+
+            # Strongest attention location
+            strongest_y, strongest_x = np.unravel_index(
+                np.argmax(heatmap),
+                heatmap.shape
+            )
+
+            mean_attention_intensity = float(
+                heatmap.mean()
+            )
+
+            # Approximate attention bounding box
+            mask_uint8 = (
+                attention_mask.astype(np.uint8) * 255
+            )
+
+            contours, _ = cv2.findContours(
+                mask_uint8,
+                cv2.RETR_EXTERNAL,
+                cv2.CHAIN_APPROX_SIMPLE
+            )
+
+            attention_box = None
+
+            if contours:
+
+                x_box, y_box, w_box, h_box = (
+                    cv2.boundingRect(
+                        max(
+                            contours,
+                            key=cv2.contourArea
+                        )
+                    )
+                )
+
+                attention_box = (
+                    int(x_box),
+                    int(y_box),
+                    int(w_box),
+                    int(h_box)
+                )
+
+            # --------------------------------------------------
+            # HEATMAP GENERATION
+            # --------------------------------------------------
+
+            heatmap_uint8 = np.uint8(
+                255 * heatmap
+            )
 
             colored_heatmap = cv2.applyColorMap(
                 heatmap_uint8,
                 cv2.COLORMAP_JET
             )
+
+            # --------------------------------------------------
+            # OVERLAY GENERATION
+            # --------------------------------------------------
 
             overlay = cv2.addWeighted(
                 frame_bgr,
@@ -169,22 +263,76 @@ class FaultDetector:
                 0
             )
 
+            # Mark strongest attention point
+            cv2.circle(
+                overlay,
+                (
+                    int(strongest_x),
+                    int(strongest_y)
+                ),
+                7,
+                (255, 255, 255),
+                -1
+            )
+
+            # Draw attention bounding box
+            if attention_box is not None:
+
+                bx, by, bw, bh = attention_box
+
+                cv2.rectangle(
+                    overlay,
+                    (bx, by),
+                    (bx + bw, by + bh),
+                    (255, 255, 255),
+                    2
+                )
+
             return {
+
                 'label': predicted_label,
-                'confidence': float(probabilities[predicted_index]),
+
+                'confidence': float(
+                    probabilities[predicted_index]
+                    .detach()
+                    .cpu()
+                    .item()
+                ),
+
                 'heatmap': colored_heatmap,
-                'overlay': overlay
+
+                'overlay': overlay,
+
+                'highlighted_area_percentage': (
+                    highlighted_area_percentage
+                ),
+
+                'strongest_attention_point': (
+                    int(strongest_x),
+                    int(strongest_y)
+                ),
+
+                'mean_attention_intensity': (
+                    mean_attention_intensity
+                ),
+
+                'attention_box': attention_box
+
             }
 
         finally:
+
             handle.remove()
+
             self.model.zero_grad()
 
     def analyze(self, frame_bgr):
         """
         Analyse an image.
 
-        The hotspot score is grayscale image intensity from 0 to 255.
+        The hotspot score is grayscale image intensity
+        from 0 to 255.
+
         It is NOT an actual temperature measurement.
         """
 
@@ -193,9 +341,11 @@ class FaultDetector:
         spot = find_hotspot(frame_bgr)
 
         zone = 'Not identified'
+
         relative_intensity = None
 
         if spot:
+
             zone = zone_name(
                 spot['motor'],
                 spot['hot']
@@ -204,12 +354,19 @@ class FaultDetector:
             relative_intensity = spot['peak']
 
         return {
+
             'label': label,
+
             'conf': conf,
+
             'fault': label != 'healthy',
+
             'spot': spot,
+
             'zone': zone,
+
             'relative_intensity': relative_intensity
+
         }
 
 
@@ -257,7 +414,10 @@ def find_hotspot(frame_bgr):
     if mw <= 0 or mh <= 0:
         return None
 
-    roi = gray[my:my + mh, mx:mx + mw]
+    roi = gray[
+        my:my + mh,
+        mx:mx + mw
+    ]
 
     if roi.size == 0:
         return None
@@ -282,15 +442,25 @@ def find_hotspot(frame_bgr):
     )
 
     return {
+
         'motor': (mx, my, mw, mh),
-        'hot': (hx + mx, hy + my, hw, hh),
+
+        'hot': (
+            hx + mx,
+            hy + my,
+            hw,
+            hh
+        ),
+
         'peak': peak
+
     }
 
 
 def zone_name(motor, hot):
     """
     Return an approximate image region.
+
     Never interpret this as a physical motor component.
     """
 
@@ -346,6 +516,7 @@ def draw(frame_bgr, result):
         )
 
     label = result['label']
+
     conf = result['conf']
 
     cv2.putText(

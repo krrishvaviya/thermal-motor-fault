@@ -1,3 +1,4 @@
+
 import os
 import tempfile
 import math
@@ -446,7 +447,7 @@ def show_diagnosis(prediction, hotspot):
 
 def show_fault_status(status):
 
-    st.subheader("Fault Status Decision")
+    st.subheader("Latest Window Fault Status")
 
     if status == "Suspected Fault":
 
@@ -470,8 +471,8 @@ def show_fault_status(status):
         )
 
     st.caption(
-        "This status is a decision based on model predictions, "
-        "not physical confirmation of a motor fault."
+        "This is the result for the latest prediction window. "
+        "It is separate from the overall video diagnosis."
     )
 
 
@@ -522,35 +523,14 @@ def show_video_diagnosis(results_df):
         st.error("🔴 OVERALL RESULT: SUSPECTED BEARING FAULT")
 
         st.write(
-            f"{suspected_count} analysed frames were classified "
+            f"{suspected_count} analysed frames were marked "
             "as suspected fault. A physical inspection is recommended."
         )
 
-    elif overall_status == "No Fault Detected":
-
-        st.success("🟢 OVERALL RESULT: NO FAULT DETECTED")
-
-        st.write(
-            "Most analysed frames were classified as no fault detected. "
-            "Continue routine preventive maintenance."
+        st.caption(
+            "This is a model-based suspicion, not confirmation "
+            "of bearing corrosion."
         )
-
-    else:
-
-        st.warning("🟡 OVERALL RESULT: UNCERTAIN")
-
-        st.write(
-            f"{uncertain_count} analysed frames were uncertain. "
-            "The video does not provide sufficient agreement for "
-            "a reliable overall decision."
-        )
-
-    st.caption(
-        "The overall result is based on the most frequent frame-status "
-        "category. It is not a confirmed motor-health diagnosis."
-    )
-
-    if suspected_count > 0:
 
         info = get_info(
             issue=None,
@@ -566,10 +546,9 @@ def show_video_diagnosis(results_df):
         )
 
         st.info(
-            f"The video contained {suspected_count} frames marked "
-            "as Suspected Fault. The current model classifies "
-            "corroded-bearing images. It does not identify the exact "
-            "physical cause of the condition."
+            "The model classifies healthy versus corroded-bearing "
+            "images. It does not independently identify the exact "
+            "physical cause or location of damage."
         )
 
         component = info.get("component")
@@ -592,13 +571,20 @@ def show_video_diagnosis(results_df):
             info.get("outlook")
         )
 
-        st.warning(
-            "Safety precaution: Isolate and lock out the motor before "
-            "touching or opening it. Inspection and repair must be "
-            "performed by a qualified technician."
+    elif overall_status == "No Fault Detected":
+
+        st.success("🟢 OVERALL RESULT: NO FAULT DETECTED")
+
+        st.write(
+            f"{no_fault_count} analysed frames were marked "
+            "as No Fault Detected."
         )
 
-    elif overall_status == "No Fault Detected":
+        st.info(
+            "The model did not find sufficient evidence of the "
+            "corroded-bearing class in the overall video result. "
+            "This does not guarantee that the motor is free of faults."
+        )
 
         info = get_info(
             issue=None,
@@ -606,44 +592,68 @@ def show_video_diagnosis(results_df):
             zone="Not identified"
         )
 
-        st.divider()
-        st.subheader("Preventive Maintenance Recommendations")
-
         display_info_section(
-            "Recommended Maintenance Actions",
+            "Preventive Maintenance Recommendations",
             info.get("actions")
         )
 
         display_info_section(
-            "Model Interpretation",
+            "Maintenance Outlook",
             info.get("outlook")
         )
 
     else:
 
-        st.divider()
-        st.subheader("What Should Be Done Next?")
+        st.warning("🟡 OVERALL RESULT: UNCERTAIN")
 
-        st.markdown(
-            """
-            - Record a longer thermal video under normal operating conditions.
-            - Capture images at different motor loads.
-            - Check whether the same abnormal pattern appears repeatedly.
-            - Compare results with a known healthy motor.
-            - Arrange a physical inspection if abnormal heating persists.
-            """
+        st.write(
+            f"{uncertain_count} analysed frames were uncertain. "
+            "The video does not provide sufficient agreement for "
+            "a reliable overall decision."
         )
 
+        st.info(
+            "Recommended action: Record another thermal video under "
+            "stable operating conditions and arrange a qualified "
+            "physical inspection if abnormal symptoms are present."
+        )
+
+        if suspected_count > 0:
+
+            st.subheader("Additional Model Observations")
+
+            st.write(
+                f"{suspected_count} sampled frames were marked "
+                "as Suspected Fault."
+            )
+
+            st.caption(
+                "These individual frame observations are not enough "
+                "to establish an overall bearing-fault diagnosis."
+            )
+
+        if no_fault_count > 0:
+
+            st.write(
+                f"{no_fault_count} sampled frames were marked "
+                "as No Fault Detected."
+            )
+
     st.caption(
-        "Important: Possible causes are general maintenance knowledge "
-        "associated with the corroded-bearing class. They are not "
-        "individually detected or ranked by the AI model. Image intensity "
-        "is not calibrated temperature."
+        "Overall diagnosis is based on the most frequent frame-status "
+        "category. It is a screening result, not a confirmed "
+        "motor-health diagnosis."
+    )
+
+    st.warning(
+        "Safety precaution: Isolate and lock out the motor before "
+        "physical inspection. Inspection and repair must be performed "
+        "by a qualified technician."
     )
 
 
 # --------------------------------------------------
-# NEW: FAULT TIMESTAMPS AND OCCURRENCE ANALYSIS
+# FAULT TIMESTAMPS AND OCCURRENCE ANALYSIS
 # --------------------------------------------------
 
 def show_fault_pattern_analysis(results_df):
@@ -653,6 +663,10 @@ def show_fault_pattern_analysis(results_df):
 
     total = len(results_df)
 
+    if total == 0:
+        st.warning("No analysed frames available for trend analysis.")
+        return
+
     suspected = results_df[
         results_df["Fault_Status"] == "Suspected Fault"
     ].copy()
@@ -661,7 +675,6 @@ def show_fault_pattern_analysis(results_df):
 
     occurrence_percentage = (
         suspected_count / total * 100
-        if total > 0 else 0
     )
 
     first_half = results_df.iloc[:max(1, total // 2)]
@@ -675,7 +688,6 @@ def show_fault_pattern_analysis(results_df):
         (second_half["Fault_Status"] == "Suspected Fault").sum()
     )
 
-    # Detection trend based on sampled video frames.
     if suspected_count == 0:
 
         trend = "No suspected fault detections"
@@ -719,7 +731,6 @@ def show_fault_pattern_analysis(results_df):
             "Every analysed frame was marked as a suspected fault."
         )
 
-    # Calculate consecutive suspected-fault runs.
     longest_run = 0
     current_run = 0
 
@@ -735,7 +746,8 @@ def show_fault_pattern_analysis(results_df):
             current_run = 0
 
     # Project-defined inspection priority.
-    # This is NOT an engineering standard or validated risk score.
+    # This is not a certified engineering risk score.
+
     if suspected_count == 0:
 
         priority = "Routine"
@@ -774,7 +786,6 @@ def show_fault_pattern_analysis(results_df):
             "pattern repeats."
         )
 
-    # Summary metrics.
     c1, c2, c3, c4 = st.columns(4)
 
     c1.metric(
@@ -803,7 +814,6 @@ def show_fault_pattern_analysis(results_df):
         "the motor is faulty."
     )
 
-    # Trend interpretation.
     st.subheader("Detection Trend")
 
     if trend == "Increasing detections":
@@ -830,7 +840,6 @@ def show_fault_pattern_analysis(results_df):
         f"**Second half:** {second_half_count} suspected frames"
     )
 
-    # Maintenance priority.
     st.subheader("Maintenance Inspection Priority")
 
     if priority == "High":
@@ -857,7 +866,6 @@ def show_fault_pattern_analysis(results_df):
         "Physical inspection should determine actual urgency."
     )
 
-    # Fault timestamps.
     st.divider()
     st.subheader("⏱️ Suspected Fault Timestamps")
 
@@ -900,8 +908,8 @@ def show_fault_pattern_analysis(results_df):
         ]
 
         st.write(
-            "The following timestamps identify the sampled frames "
-            "that met your suspected-fault decision rule."
+            "The following timestamps identify sampled frames "
+            "that met the suspected-fault decision rule."
         )
 
         st.dataframe(
@@ -925,7 +933,6 @@ def show_fault_pattern_analysis(results_df):
             "No analysed frame met the suspected-fault decision rule."
         )
 
-    # Detection distribution over time.
     st.divider()
     st.subheader("Fault Detection Over Time")
 
@@ -1122,6 +1129,10 @@ if mode == "Upload Thermal Image":
                 "image-based hotspot algorithm."
             )
 
+        # --------------------------------------------------
+        # GRAD-CAM EXPLAINABILITY
+        # --------------------------------------------------
+
         st.divider()
         st.header("Grad-CAM Explainability")
 
@@ -1129,11 +1140,13 @@ if mode == "Upload Thermal Image":
 
             gradcam = detector.generate_gradcam(frame)
 
+        st.subheader("Visual Explanation")
+
         g1, g2 = st.columns(2)
 
         with g1:
 
-            st.subheader("Grad-CAM Heatmap")
+            st.markdown("**Grad-CAM Heatmap**")
 
             st.image(
                 gradcam["heatmap"],
@@ -1143,7 +1156,7 @@ if mode == "Upload Thermal Image":
 
         with g2:
 
-            st.subheader("Grad-CAM Overlay")
+            st.markdown("**Grad-CAM Overlay**")
 
             st.image(
                 gradcam["overlay"],
@@ -1152,29 +1165,229 @@ if mode == "Upload Thermal Image":
             )
 
         st.caption(
-            "Grad-CAM highlights image regions that influenced the "
-            "model's prediction. It does not prove that a highlighted "
-            "region caused the fault."
+            "The heatmap represents image regions that contributed "
+            "to the model's selected prediction. The overlay combines "
+            "this attention visualization with the original image."
         )
 
+        # --------------------------------------------------
+        # ATTENTION MEASUREMENTS
+        # --------------------------------------------------
+
+        st.divider()
+        st.subheader("Grad-CAM Attention Measurements")
+
+        highlighted_area = gradcam.get(
+            "highlighted_area_percentage"
+        )
+
+        attention_intensity = gradcam.get(
+            "mean_attention_intensity"
+        )
+
+        attention_point = gradcam.get(
+            "strongest_attention_point"
+        )
+
+        attention_box = gradcam.get(
+            "attention_box"
+        )
+
+        m1, m2, m3 = st.columns(3)
+
+        with m1:
+
+            if highlighted_area is not None:
+
+                st.metric(
+                    "Highlighted Image Area",
+                    f"{highlighted_area:.2f}%"
+                )
+
+            else:
+
+                st.metric(
+                    "Highlighted Image Area",
+                    "Unavailable"
+                )
+
+        with m2:
+
+            if attention_intensity is not None:
+
+                st.metric(
+                    "Mean Attention Intensity",
+                    f"{attention_intensity:.2f}"
+                )
+
+            else:
+
+                st.metric(
+                    "Mean Attention Intensity",
+                    "Unavailable"
+                )
+
+        with m3:
+
+            if attention_point is not None:
+
+                point_x, point_y = attention_point
+
+                st.metric(
+                    "Strongest Attention Point",
+                    f"({point_x}, {point_y})"
+                )
+
+            else:
+
+                st.metric(
+                    "Strongest Attention Point",
+                    "Unavailable"
+                )
+
+        # --------------------------------------------------
+        # ATTENTION REGION DETAILS
+        # --------------------------------------------------
+
+        st.subheader("Attention Region Details")
+
+        if attention_box is not None:
+
+            box_x, box_y, box_w, box_h = attention_box
+
+            a1, a2, a3, a4 = st.columns(4)
+
+            a1.metric("X Coordinate", int(box_x))
+            a2.metric("Y Coordinate", int(box_y))
+            a3.metric("Region Width", int(box_w))
+            a4.metric("Region Height", int(box_h))
+
+            st.info(
+                "The bounding box identifies a region of strong "
+                "Grad-CAM activation in the image. It is an approximate "
+                "visual attention region, not a verified physical "
+                "component or fault location."
+            )
+
+        else:
+
+            st.warning(
+                "No distinct attention bounding box was identified."
+            )
+
+        # --------------------------------------------------
+        # EVIDENCE INTERPRETATION
+        # --------------------------------------------------
+
+        st.divider()
+        st.subheader("Evidence Interpretation")
+
+        st.write(
+            f"**Model prediction:** "
+            f"{gradcam.get('label', prediction['label']).capitalize()}"
+        )
+
+        st.write(
+            f"**Model confidence:** "
+            f"{gradcam.get('confidence', prediction['confidence']):.2%}"
+        )
+
+        if highlighted_area is not None:
+
+            st.write(
+                f"**Highlighted image area:** "
+                f"{highlighted_area:.2f}%"
+            )
+
+        else:
+
+            st.write(
+                "**Highlighted image area:** Unavailable"
+            )
+
+        if prediction["fault"]:
+
+            st.warning(
+                "The model classified this image as belonging to "
+                "the corroded-bearing class. Grad-CAM provides visual "
+                "evidence about which image regions influenced that "
+                "classification. It does not independently establish "
+                "bearing corrosion or identify its physical cause."
+            )
+
+        else:
+
+            st.success(
+                "The model classified this image as healthy. "
+                "Grad-CAM shows which image regions influenced this "
+                "classification. It does not guarantee that the motor "
+                "is free from physical faults."
+            )
+
+        st.caption(
+            "Important limitations: Grad-CAM attention is not a "
+            "temperature measurement, fault-severity score, component "
+            "detector, or proof of causation. The highlighted area "
+            "percentage and mean attention intensity are visualization "
+            "measurements, not engineering health indicators."
+        )
+
+        # --------------------------------------------------
+        # IMAGE ANALYSIS REPORT
+        # --------------------------------------------------
+
         report = pd.DataFrame([{
+
             "Date": datetime.now().strftime(
                 "%Y-%m-%d %H:%M:%S"
             ),
+
             "File": uploaded_image.name,
+
             "Prediction": prediction["label"],
+
             "Confidence": round(
                 prediction["confidence"],
                 5
             ),
+
             "Fault_Detected": prediction["fault"],
+
             "Bright_Region": (
                 hotspot["zone"] if hotspot else "Not found"
             ),
+
             "Relative_Intensity": (
                 hotspot["relative_intensity"]
                 if hotspot else None
+            ),
+
+            "GradCAM_Highlighted_Area_Percentage": (
+                highlighted_area
+            ),
+
+            "GradCAM_Mean_Attention_Intensity": (
+                attention_intensity
+            ),
+
+            "GradCAM_Strongest_Point_X": (
+                attention_point[0]
+                if attention_point is not None
+                else None
+            ),
+
+            "GradCAM_Strongest_Point_Y": (
+                attention_point[1]
+                if attention_point is not None
+                else None
+            ),
+
+            "GradCAM_Attention_Box": (
+                str(attention_box)
+                if attention_box is not None
+                else "Not identified"
             )
+
         }])
 
         st.divider()
@@ -1514,7 +1727,7 @@ elif mode == "Upload Thermal Video":
             show_video_diagnosis(results_df)
 
             # --------------------------------------------------
-            # NEW: FAULT PATTERN ANALYSIS
+            # FAULT PATTERN ANALYSIS
             # --------------------------------------------------
 
             show_fault_pattern_analysis(results_df)
