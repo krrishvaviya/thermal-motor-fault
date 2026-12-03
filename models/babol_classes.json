@@ -1,0 +1,13 @@
+[
+    "Cooling_Fan_Failure",
+    "Healthy",
+    "Stator_10_1_Phase",
+    "Stator_10_2_Phases",
+    "Stator_10_3_Phases",
+    "Stator_30_1_Phase",
+    "Stator_30_2_Phases",
+    "Stator_30_3_Phases",
+    "Stator_50_1_Phase",
+    "Stator_50_2_Phases",
+    "Stuck_Rotor"
+]

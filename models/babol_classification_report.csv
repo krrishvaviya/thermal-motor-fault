@@ -1,0 +1,12 @@
+class,precision,recall,f1-score,support
+Cooling_Fan_Failure,1.0,1.0,1.0,4.0
+Healthy,0.75,1.0,0.8571428571428571,3.0
+Stator_10_1_Phase,0.0,0.0,0.0,5.0
+Stator_10_2_Phases,0.4444444444444444,1.0,0.6153846153846154,4.0
+Stator_10_3_Phases,0.4,0.5,0.4444444444444444,4.0
+Stator_30_1_Phase,0.75,0.5,0.6,6.0
+Stator_30_2_Phases,1.0,1.0,1.0,5.0
+Stator_30_3_Phases,0.0,0.0,0.0,7.0
+Stator_50_1_Phase,1.0,1.0,1.0,6.0
+Stator_50_2_Phases,0.4166666666666667,1.0,0.5882352941176471,5.0
+Stuck_Rotor,1.0,1.0,1.0,5.0
